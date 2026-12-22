@@ -282,6 +282,8 @@ The installer:
 8. validates and reloads Caddy;
 9. waits for `yard-web` to become healthy.
 
+Re-running it rewrites the Yard block of the Caddyfile and keeps only the lines between `# BEGIN CUSTOM` and `# END CUSTOM` (see [`docs/web.md`](docs/web.md#custom-caddy-lines)).
+
 The installer also requires systemd and the updated Yard CLI. It starts two host-side services, each on a group-restricted Unix socket that the Web container only gets as a bind of the socket directory (the container still has no Docker socket):
 
 - `yard-web-read.service` (`yard read-server`): sandboxed, allowlisted, bounded reads (logs, restore points, image inventory). It runs as root with only `CAP_DAC_READ_SEARCH` (read, never write, the deploy user's state and Compose environment files) and network access for URL monitor checks.

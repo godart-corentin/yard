@@ -261,7 +261,18 @@ from pathlib import Path
 
 path = Path(os.environ["CADDYFILE"])
 text = path.read_text(encoding="utf-8")
-text = re.sub(r"\n?# BEGIN YARD\n.*?# END YARD\n?", "\n", text, flags=re.DOTALL)
+yard_block = re.compile(r"\n?# BEGIN YARD\n.*?# END YARD\n?", re.DOTALL)
+installed = yard_block.search(text)
+installed_text = installed.group() if installed else ""
+custom = re.search(
+    r"^ *# BEGIN CUSTOM\n.*?^ *# END CUSTOM\n", installed_text, re.DOTALL | re.MULTILINE
+)
+if not custom and re.search(r"# (BEGIN|END) CUSTOM", installed_text):
+    raise SystemExit("yard web install: incomplete CUSTOM markers in the Yard Caddy block; fix them first")
+custom_lines = custom.group() if custom else "    # BEGIN CUSTOM\n    # END CUSTOM\n"
+text = yard_block.sub("\n", text)
+
+
 def proxy(flush, indent):
     lines = [
         "reverse_proxy yard-web:8088 {",
@@ -278,20 +289,25 @@ def proxy(flush, indent):
 
 block = f"""# BEGIN YARD
 {os.environ['DOMAIN']} {{
-    {os.environ['AUTH_DIRECTIVE']} {{
-        {os.environ['AUTH_USER']} {os.environ['CADDY_HASH']}
-    }}
-
-    # Server-sent events (live job output, log stream) must reach the browser event by event:
-    # no compression (it batches small writes) and no response buffering.
-    @stream path /api/logs/stream /api/jobs/*/output
-    handle @stream {{
-{proxy(True, 8)}
-    }}
-
+{custom_lines}
+    # Basic Auth stays inside this handle, so a `handle @matcher` in the custom lines can refuse a
+    # request before any password check.
     handle {{
-        encode zstd gzip
-{proxy(False, 8)}
+        {os.environ['AUTH_DIRECTIVE']} {{
+            {os.environ['AUTH_USER']} {os.environ['CADDY_HASH']}
+        }}
+
+        # Server-sent events (live job output, log stream) must reach the browser event by event:
+        # no compression (it batches small writes) and no response buffering.
+        @stream path /api/logs/stream /api/jobs/*/output
+        handle @stream {{
+{proxy(True, 12)}
+        }}
+
+        handle {{
+            encode zstd gzip
+{proxy(False, 12)}
+        }}
     }}
 }}
 # END YARD

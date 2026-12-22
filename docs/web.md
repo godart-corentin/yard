@@ -163,6 +163,25 @@ The installer:
 Override the username with `sudo YARD_WEB_USER=corentin ./install-web.sh status.example.com`. If the
 Caddy network is ambiguous, choose one with `YARD_PROXY_NETWORK=caddy-proxy`.
 
+### Custom Caddy lines
+
+The installer rewrites the whole Yard block. It keeps only what is between `# BEGIN CUSTOM` and
+`# END CUSTOM`, so put every local change there: access logs, a DNS challenge, an address restriction.
+Basic Auth runs after these lines, so a request refused here never reaches the password check. For
+example, to open Yard Web only to a Tailscale network:
+
+```text
+    # BEGIN CUSTOM
+    @outside not remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48
+    handle @outside {
+        respond 403
+    }
+    # END CUSTOM
+```
+
+A block written by an older installer has no markers: add them around your changes before running
+`install-web.sh` again, otherwise the changes are lost.
+
 Files created:
 
 ```text
