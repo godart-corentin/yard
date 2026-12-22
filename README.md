@@ -248,7 +248,7 @@ Each CLI collection atomically replaces `host.json` in the state directory (`--s
 
 Yard Web is an optional private web interface for the projects already registered in Yard. It shows health, the deployed release, host metrics, one-shot and live application logs, restore points, the restore journal and the image inventory, and it **runs the CLI actions as jobs**: `yard deploy`, `yard backup`, `yard restore <project> <revision> --yes`, `yard images --prune --yes` (always all eligible candidates, never a selection, after a dry run) and `yard host`. Every job records who started it, its state, exit code and full output, with one running job per project and live output in the browser. Jobs cannot be cancelled in this version.
 
-Authentication is unchanged (Caddy Basic Auth) and there are no roles: **every authenticated user can run every action**, as root on the host through a dedicated executor. Read [`docs/web.md`](docs/web.md) before exposing it.
+Authentication is unchanged (Caddy Basic Auth) and there are no roles: **every authenticated user can run every action**, as the deploy user on the host through a dedicated executor (its `docker` membership is equivalent to root). Read [`docs/web.md`](docs/web.md) before exposing it.
 
 It reads:
 
@@ -281,6 +281,8 @@ The installer:
 7. builds and starts the `yard-web` container without publishing a host port;
 8. validates and reloads Caddy;
 9. waits for `yard-web` to become healthy.
+
+Re-running it rewrites the Yard block of the Caddyfile and keeps only the lines between `# BEGIN CUSTOM` and `# END CUSTOM` (see [`docs/web.md`](docs/web.md#custom-caddy-lines)).
 
 The installer also requires systemd and the updated Yard CLI. It starts two host-side services, each on a group-restricted Unix socket that the Web container only gets as a bind of the socket directory (the container still has no Docker socket):
 

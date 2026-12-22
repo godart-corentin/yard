@@ -8,24 +8,31 @@ import { test } from 'node:test'
 const read = name => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8')
 const installer = read('install-web.sh')
 
-function caddyBlock (token) {
+function writeBlock (before, token) {
   const dir = mkdtempSync(join(tmpdir(), 'yard-wiring-'))
   try {
     const script = installer.match(/python3 <<'PY'\n([\s\S]*?)\nPY\n/)[1]
     const caddyfile = join(dir, 'Caddyfile')
-    writeFileSync(caddyfile, 'other.example.com {\n    respond ok\n}\n')
+    writeFileSync(caddyfile, before)
     const env = {
       ...process.env, CADDYFILE: caddyfile, DOMAIN: 'status.example.com', AUTH_USER: 'corentin',
       CADDY_HASH: '$2a$14$hash', AUTH_DIRECTIVE: 'basic_auth', PROXY_TOKEN: token
     }
-    for (let i = 0; i < 2; i++) { // second run proves the block is replaced, not duplicated
-      const result = spawnSync('python3', ['-c', script], { env, encoding: 'utf8' })
-      assert.equal(result.status, 0, result.stderr)
-    }
-    return readFileSync(caddyfile, 'utf8')
+    const { status, stderr } = spawnSync('python3', ['-c', script], { env, encoding: 'utf8' })
+    return { status, stderr, text: readFileSync(caddyfile, 'utf8') }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+function caddyBlock (token) {
+  let text = 'other.example.com {\n    respond ok\n}\n'
+  for (let i = 0; i < 2; i++) { // second run proves the block is replaced, not duplicated
+    const result = writeBlock(text, token)
+    assert.equal(result.status, 0, result.stderr)
+    text = result.text
+  }
+  return text
 }
 
 test('Caddy block overwrites identity headers with the Basic Auth user and the proxy token', () => {
@@ -113,14 +120,14 @@ test('ops executor runs as the deploy user that owns the state, never root', () 
 
 test('Caddy block never compresses or buffers the SSE routes', () => {
   const text = caddyBlock('b'.repeat(64))
-  const stream = text.match(/@stream path ([^\n]+)\n\s+handle @stream \{\n([\s\S]*?)\n    \}\n/)
+  const stream = text.match(/@stream path ([^\n]+)\n( +)handle @stream \{\n([\s\S]*?)\n\2\}\n/)
   assert.ok(stream, text)
   // The matcher covers exactly the two event-stream routes of the API.
   assert.equal(stream[1], '/api/logs/stream /api/jobs/*/output')
-  assert.match(stream[2], /flush_interval -1/)
-  assert.doesNotMatch(stream[2], /encode/)
+  assert.match(stream[3], /flush_interval -1/)
+  assert.doesNotMatch(stream[3], /encode/)
   // Everything else is compressed, in a handler that comes after the SSE one.
-  const rest = text.match(/\n    handle \{\n\s+encode zstd gzip\n\s+reverse_proxy yard-web:8088 \{/)
+  const rest = text.match(/\n +handle \{\n\s+encode zstd gzip\n\s+reverse_proxy yard-web:8088 \{/)
   assert.ok(rest, text)
   assert.ok(text.indexOf('handle @stream') < text.indexOf(rest[0]))
   assert.equal(text.match(/encode /g).length, 1)
@@ -129,4 +136,29 @@ test('Caddy block never compresses or buffers the SSE routes', () => {
   const http = read('web/server/http.rs')
   assert.match(http, /"\/api\/logs\/stream"/)
   assert.match(http, /"\/api\/jobs\/\{id\}\/output"/)
+})
+
+test('custom Caddy lines survive a reinstall and run before Basic Auth', () => {
+  const custom = '    @outside not remote_ip 100.64.0.0/10\n    handle @outside {\n        respond 403\n    }\n'
+  const token = 'c'.repeat(64)
+  const installed = caddyBlock(token)
+  assert.match(installed, /    # BEGIN CUSTOM\n    # END CUSTOM\n/)
+  const customized = installed.replace('# BEGIN CUSTOM\n', `# BEGIN CUSTOM\n${custom}`)
+  const { status, stderr, text } = writeBlock(customized, token)
+  assert.equal(status, 0, stderr)
+  assert.equal(text, customized)
+  // Basic Auth sits in the catch-all handle: at the top level Caddy would run it before the refusal.
+  assert.match(text, /\n    handle \{\n        basic_auth \{/)
+  assert.doesNotMatch(text, /\n    basic_auth/)
+})
+
+test('a missing custom marker stops the installer and leaves the Caddyfile alone', () => {
+  const token = 'd'.repeat(64)
+  for (const marker of ['BEGIN', 'END']) {
+    const broken = caddyBlock(token).replace(`    # ${marker} CUSTOM\n`, '')
+    const { status, stderr, text } = writeBlock(broken, token)
+    assert.notEqual(status, 0)
+    assert.match(stderr, /incomplete CUSTOM markers/)
+    assert.equal(text, broken)
+  }
 })
