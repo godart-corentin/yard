@@ -183,6 +183,11 @@ impl Locks {
         Ok(())
     }
 
+    #[cfg(test)]
+    fn held_by(&self, id: &str) -> bool {
+        self.global.as_deref() == Some(id) || self.projects.values().any(|holder| holder == id)
+    }
+
     fn release(&mut self, scope: &Scope, id: &str) {
         match scope {
             Scope::Global if self.global.as_deref() == Some(id) => self.global = None,
@@ -904,7 +909,11 @@ mod tests {
         fn wait(&self, id: &str) -> Job {
             for _ in 0..500 {
                 if let Some(job) = jobs::read(&self.jobs(), id) {
-                    if job.state.is_terminal() {
+                    // The pid file and the lock go away just after the final state is written.
+                    if job.state.is_terminal()
+                        && !jobs::pid_path(&self.jobs(), id).exists()
+                        && !self.executor.locks.lock().unwrap().held_by(id)
+                    {
                         return job;
                     }
                 }
