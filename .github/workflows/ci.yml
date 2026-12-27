@@ -22,9 +22,6 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
       - name: Test
         run: cargo test --all-features
-      - uses: dtolnay/rust-toolchain@1.88
-        with:
-          components: rustfmt, clippy
       - name: Web format
         run: cargo fmt --manifest-path web/Cargo.toml -- --check
       - name: Web clippy
